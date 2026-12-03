@@ -5,10 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -42,17 +44,33 @@ class CaptureService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
             startForegroundNotification()
+        } catch (e: Throwable) {
+            toast("ERROR notification: " + e.toString())
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
-            val uriString = intent?.getStringExtra("uri")
-            if (uriString == null) {
-                stopSelf()
-                return START_NOT_STICKY
-            }
+        val uriString = intent?.getStringExtra("uri")
+        if (uriString == null) {
+            toast("ERROR: no file received")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        try {
             cues = loadSrt(Uri.parse(uriString))
+        } catch (e: Throwable) {
+            toast("ERROR reading file: " + e.toString())
+        }
 
+        try {
             if (!created) {
                 setupBar()
                 setupDot()
@@ -62,7 +80,7 @@ class CaptureService : Service() {
             showControls()
             subtitleView?.text = "Loaded " + cues.size + " lines. Press Start with the movie."
         } catch (e: Throwable) {
-            Toast.makeText(this, "ERROR: " + e.toString(), Toast.LENGTH_LONG).show()
+            toast("ERROR overlay: " + e.toString())
         }
         return START_NOT_STICKY
     }
@@ -77,7 +95,11 @@ class CaptureService : Service() {
             .setContentTitle("Tamil Subtitle running")
             .setSmallIcon(android.R.drawable.ic_menu_edit)
             .build()
-        startForeground(1, notification)
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(1, notification)
+        }
     }
 
     private fun currentMs(): Long {
@@ -116,7 +138,7 @@ class CaptureService : Service() {
                     subtitleView?.text = cue?.text ?: ""
                 }
             } catch (e: Throwable) {
-                // ignore a single tick failure
+                // ignore a single failed tick
             }
             handler.postDelayed(this, 200)
         }
@@ -136,7 +158,7 @@ class CaptureService : Service() {
             try {
                 action()
             } catch (e: Throwable) {
-                Toast.makeText(this, "ERROR: " + e.toString(), Toast.LENGTH_LONG).show()
+                toast("ERROR button: " + e.toString())
             }
             showControls()
         }
@@ -161,13 +183,13 @@ class CaptureService : Service() {
         sub.setOnClickListener { showControls() }
         subtitleView = sub
 
-        val tv = TextView(this)
-        tv.textSize = 12f
-        tv.setTextColor(0xFFAAAAAA.toInt())
-        tv.gravity = Gravity.CENTER
-        tv.text = "00:00:00"
-        tv.visibility = View.GONE
-        timeView = tv
+        val time = TextView(this)
+        time.textSize = 12f
+        time.setTextColor(0xFFAAAAAA.toInt())
+        time.gravity = Gravity.CENTER
+        time.text = "00:00:00"
+        time.visibility = View.GONE
+        timeView = time
 
         val ctl = LinearLayout(this)
         ctl.orientation = LinearLayout.HORIZONTAL
@@ -201,7 +223,7 @@ class CaptureService : Service() {
         ctl.addView(makeButton("Close") { stopSelf() })
 
         bar.addView(sub)
-        bar.addView(tv)
+        bar.addView(time)
         bar.addView(ctl)
 
         val params = WindowManager.LayoutParams(
@@ -219,7 +241,7 @@ class CaptureService : Service() {
     private fun setupDot() {
         val wm = windowManager ?: return
         val dot = TextView(this)
-        dot.text = "T"
+        dot.text = "த"
         dot.textSize = 16f
         dot.setTextColor(Color.WHITE)
         dot.gravity = Gravity.CENTER
@@ -257,41 +279,36 @@ class CaptureService : Service() {
 
     private fun parseTime(s: String): Long {
         val parts = s.trim().replace(',', '.').split(":")
-        val h = parts[0].trim().toLong()
-        val m = parts[1].trim().toLong()
-        val secParts = parts[2].trim().split(".")
-        val sec = secParts[0].trim().toLong()
-        val ms = if (secParts.size > 1) secParts[1].trim().padEnd(3, '0').take(3).toLong() else 0L
+        val h = parts[0].toLong()
+        val m = parts[1].toLong()
+        val secParts = parts[2].split(".")
+        val sec = secParts[0].toLong()
+        val ms = if (secParts.size > 1) secParts[1].padEnd(3, '0').take(3).toLong() else 0L
         return ((h * 60 + m) * 60 + sec) * 1000 + ms
     }
 
     private fun loadSrt(uri: Uri): List<Cue> {
         val result = mutableListOf<Cue>()
-        try {
-            val stream = contentResolver.openInputStream(uri)
-            if (stream == null) return result
-            val raw = stream.bufferedReader(Charsets.UTF_8).readText()
-            stream.close()
-            val text = raw.replace("\uFEFF", "").replace("\r\n", "\n")
-            val blocks = text.split("\n\n")
-            for (block in blocks) {
-                val lines = block.trim().split("\n")
-                val timeLineIndex = lines.indexOfFirst { it.contains("-->") }
-                if (timeLineIndex < 0) continue
-                val times = lines[timeLineIndex].split("-->")
-                if (times.size < 2) continue
-                val body = lines.drop(timeLineIndex + 1).joinToString("\n")
-                    .replace(Regex("<[^>]*>"), "")
-                    .trim()
-                if (body.isEmpty()) continue
-                try {
-                    result.add(Cue(parseTime(times[0]), parseTime(times[1]), body))
-                } catch (e: Throwable) {
-                    // skip a malformed block
-                }
+        val raw = contentResolver.openInputStream(uri)
+            ?.bufferedReader(Charsets.UTF_8)?.readText()
+        if (raw == null) return result
+        val text = raw.replace("\uFEFF", "").replace("\r\n", "\n")
+        val blocks = text.split("\n\n")
+        for (block in blocks) {
+            val lines = block.trim().split("\n")
+            val timeLineIndex = lines.indexOfFirst { it.contains("-->") }
+            if (timeLineIndex < 0) continue
+            val times = lines[timeLineIndex].split("-->")
+            if (times.size < 2) continue
+            val body = lines.drop(timeLineIndex + 1).joinToString("\n")
+                .replace(Regex("<[^>]*>"), "")
+                .trim()
+            if (body.isEmpty()) continue
+            try {
+                result.add(Cue(parseTime(times[0]), parseTime(times[1]), body))
+            } catch (e: Exception) {
+                // skip a malformed block
             }
-        } catch (e: Throwable) {
-            // unreadable file: return what we have
         }
         return result
     }
@@ -302,7 +319,7 @@ class CaptureService : Service() {
             barView?.let { windowManager?.removeView(it) }
             dotView?.let { windowManager?.removeView(it) }
         } catch (e: Throwable) {
-            // views already gone
+            // already removed
         }
         super.onDestroy()
     }
