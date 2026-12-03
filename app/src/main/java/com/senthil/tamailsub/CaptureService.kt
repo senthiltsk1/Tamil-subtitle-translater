@@ -5,7 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.IBinder
@@ -23,16 +25,21 @@ class CaptureService : Service() {
     data class Cue(val startMs: Long, val endMs: Long, val text: String)
 
     private lateinit var windowManager: WindowManager
-    private lateinit var root: LinearLayout
+    private lateinit var barView: LinearLayout
     private lateinit var subtitleView: TextView
     private lateinit var timeView: TextView
+    private lateinit var controls: LinearLayout
     private lateinit var startBtn: Button
-    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var dotView: TextView
+    private lateinit var barParams: WindowManager.LayoutParams
+    private lateinit var dotParams: WindowManager.LayoutParams
 
+    private val handler = Handler(Looper.getMainLooper())
     private var cues: List<Cue> = emptyList()
     private var running = false
     private var offsetMs = 0L
     private var startedAt = 0L
+    private var created = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -46,11 +53,14 @@ class CaptureService : Service() {
         }
         cues = loadSrt(Uri.parse(uriString))
 
-        if (!::root.isInitialized) {
-            setupOverlay()
+        if (!created) {
+            created = true
+            setupBar()
+            setupDot()
             handler.post(ticker)
         }
-        subtitleView.text = "Loaded ${cues.size} lines. Press Start with the movie."
+        showControls()
+        subtitleView.text = "Loaded " + cues.size + " lines. Press Start with the movie."
         return START_NOT_STICKY
     }
 
@@ -71,23 +81,39 @@ class CaptureService : Service() {
         return if (running) offsetMs + (SystemClock.elapsedRealtime() - startedAt) else offsetMs
     }
 
-    private fun pad(n: Long) = if (n < 10) "0$n" else "$n"
+    private fun pad(n: Long): String = if (n < 10) "0" + n else n.toString()
 
     private fun formatTime(ms: Long): String {
         val total = if (ms < 0) 0 else ms / 1000
         val h = total / 3600
         val m = (total % 3600) / 60
         val s = total % 60
-        return "${pad(h)}:${pad(m)}:${pad(s)}"
+        return pad(h) + ":" + pad(m) + ":" + pad(s)
+    }
+
+    private val hideControls = Runnable {
+        controls.visibility = View.GONE
+        timeView.visibility = View.GONE
+    }
+
+    private fun showControls() {
+        controls.visibility = View.VISIBLE
+        timeView.visibility = View.VISIBLE
+        handler.removeCallbacks(hideControls)
+        handler.postDelayed(hideControls, 5000)
     }
 
     private val ticker = object : Runnable {
         override fun run() {
             val now = currentMs()
             timeView.text = formatTime(now)
-            val cue = cues.firstOrNull { now >= it.startMs && now <= it.endMs }
             if (running) {
+                val cue = cues.firstOrNull { now >= it.startMs && now <= it.endMs }
                 subtitleView.text = cue?.text ?: ""
+                barView.visibility = if (cue == null && controls.visibility != View.VISIBLE)
+                    View.INVISIBLE else View.VISIBLE
+            } else {
+                barView.visibility = View.VISIBLE
             }
             handler.postDelayed(this, 200)
         }
@@ -97,25 +123,35 @@ class CaptureService : Service() {
         val now = currentMs() + deltaMs
         offsetMs = if (now < 0) 0 else now
         startedAt = SystemClock.elapsedRealtime()
-        if (!running) {
-            subtitleView.text = formatTime(offsetMs)
+    }
+
+    private fun makeButton(label: String, action: () -> Unit): Button {
+        return Button(this).apply {
+            text = label
+            textSize = 12f
+            setOnClickListener {
+                action()
+                showControls()
+            }
         }
     }
 
-    private fun setupOverlay() {
+    private fun setupBar() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
-        root = LinearLayout(this).apply {
+        barView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xAA000000.toInt())
-            setPadding(16, 8, 16, 8)
+            setBackgroundColor(0x88000000.toInt())
+            setPadding(16, 6, 16, 6)
+            setOnClickListener { showControls() }
         }
 
         subtitleView = TextView(this).apply {
             textSize = 22f
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            minLines = 2
+            setShadowLayer(4f, 0f, 0f, Color.BLACK)
+            setOnClickListener { showControls() }
         }
 
         timeView = TextView(this).apply {
@@ -123,19 +159,13 @@ class CaptureService : Service() {
             setTextColor(0xFFAAAAAA.toInt())
             gravity = Gravity.CENTER
             text = "00:00:00"
+            visibility = View.GONE
         }
 
-        val controls = LinearLayout(this).apply {
+        controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-        }
-
-        fun makeButton(label: String, action: () -> Unit): Button {
-            return Button(this).apply {
-                text = label
-                textSize = 12f
-                setOnClickListener { action() }
-            }
+            visibility = View.GONE
         }
 
         startBtn = makeButton("Start") {
@@ -159,25 +189,60 @@ class CaptureService : Service() {
             startBtn.text = "Start"
             subtitleView.text = ""
         })
-        controls.addView(makeButton("Hide") {
-            subtitleView.visibility =
-                if (subtitleView.visibility == View.VISIBLE) View.INVISIBLE else View.VISIBLE
-        })
+        controls.addView(makeButton("Min") { minimize() })
+        controls.addView(makeButton("Close") { stopSelf() })
 
-        root.addView(subtitleView)
-        root.addView(timeView)
-        root.addView(controls)
+        barView.addView(subtitleView)
+        barView.addView(timeView)
+        barView.addView(controls)
 
-        val params = WindowManager.LayoutParams(
+        barParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         )
-        params.gravity = Gravity.BOTTOM
-        params.y = 40
-        windowManager.addView(root, params)
+        barParams.gravity = Gravity.BOTTOM
+        barParams.y = 40
+        windowManager.addView(barView, barParams)
+    }
+
+    private fun setupDot() {
+        dotView = TextView(this).apply {
+            text = "த"
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            val bg = GradientDrawable()
+            bg.shape = GradientDrawable.OVAL
+            bg.setColor(0xAA000000.toInt())
+            background = bg
+            setOnClickListener { restore() }
+            visibility = View.GONE
+        }
+        dotParams = WindowManager.LayoutParams(
+            110,
+            110,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        dotParams.gravity = Gravity.TOP or Gravity.END
+        dotParams.x = 20
+        dotParams.y = 200
+        windowManager.addView(dotView, dotParams)
+    }
+
+    private fun minimize() {
+        barView.visibility = View.GONE
+        dotView.visibility = View.VISIBLE
+    }
+
+    private fun restore() {
+        dotView.visibility = View.GONE
+        barView.visibility = View.VISIBLE
+        showControls()
     }
 
     private fun parseTime(s: String): Long {
@@ -193,8 +258,9 @@ class CaptureService : Service() {
     private fun loadSrt(uri: Uri): List<Cue> {
         val result = mutableListOf<Cue>()
         try {
-            val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.readText()
-                ?: return result
+            val raw = contentResolver.openInputStream(uri)
+                ?.bufferedReader(Charsets.UTF_8)?.readText()
+            if (raw == null) return result
             val text = raw.replace("\uFEFF", "").replace("\r\n", "\n")
             val blocks = text.split("\n\n")
             for (block in blocks) {
@@ -221,7 +287,10 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        if (::root.isInitialized) windowManager.removeView(root)
+        if (created) {
+            windowManager.removeView(barView)
+            windowManager.removeView(dotView)
+        }
         super.onDestroy()
     }
 }
