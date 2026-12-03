@@ -83,8 +83,8 @@ class CaptureService : Service() {
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT
         )
-        params.gravity = Gravity.BOTTOM
-        params.y = 80
+        params.gravity = Gravity.TOP
+        params.y = 120
         windowManager.addView(overlay, params)
     }
 
@@ -120,9 +120,8 @@ class CaptureService : Service() {
         image.close()
 
         // Only read the bottom third of the screen, where subtitles usually appear
-        val top = height * 2 / 3
-        val crop = Bitmap.createBitmap(bitmap, 0, top, width, height - top)
-
+        val top = height * 50 / 100
+        val crop = Bitmap.createBitmap(bitmap, 0, top, width, height * 35 / 100)
         recognizer.process(InputImage.fromBitmap(crop, 0))
             .addOnSuccessListener { result ->
                 val text = result.text.trim()
