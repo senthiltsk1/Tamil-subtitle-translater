@@ -19,20 +19,19 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 
 class CaptureService : Service() {
 
     data class Cue(val startMs: Long, val endMs: Long, val text: String)
 
-    private lateinit var windowManager: WindowManager
-    private lateinit var barView: LinearLayout
-    private lateinit var subtitleView: TextView
-    private lateinit var timeView: TextView
-    private lateinit var controls: LinearLayout
-    private lateinit var startBtn: Button
-    private lateinit var dotView: TextView
-    private lateinit var barParams: WindowManager.LayoutParams
-    private lateinit var dotParams: WindowManager.LayoutParams
+    private var windowManager: WindowManager? = null
+    private var barView: LinearLayout? = null
+    private var subtitleView: TextView? = null
+    private var timeView: TextView? = null
+    private var controls: LinearLayout? = null
+    private var startBtn: Button? = null
+    private var dotView: TextView? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var cues: List<Cue> = emptyList()
@@ -44,23 +43,27 @@ class CaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForegroundNotification()
+        try {
+            startForegroundNotification()
 
-        val uriString = intent?.getStringExtra("uri")
-        if (uriString == null) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        cues = loadSrt(Uri.parse(uriString))
+            val uriString = intent?.getStringExtra("uri")
+            if (uriString == null) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            cues = loadSrt(Uri.parse(uriString))
 
-        if (!created) {
-            created = true
-            setupBar()
-            setupDot()
-            handler.post(ticker)
+            if (!created) {
+                setupBar()
+                setupDot()
+                created = true
+                handler.post(ticker)
+            }
+            showControls()
+            subtitleView?.text = "Loaded " + cues.size + " lines. Press Start with the movie."
+        } catch (e: Throwable) {
+            Toast.makeText(this, "ERROR: " + e.toString(), Toast.LENGTH_LONG).show()
         }
-        showControls()
-        subtitleView.text = "Loaded " + cues.size + " lines. Press Start with the movie."
         return START_NOT_STICKY
     }
 
@@ -92,28 +95,28 @@ class CaptureService : Service() {
     }
 
     private val hideControls = Runnable {
-        controls.visibility = View.GONE
-        timeView.visibility = View.GONE
+        controls?.visibility = View.GONE
+        timeView?.visibility = View.GONE
     }
 
     private fun showControls() {
-        controls.visibility = View.VISIBLE
-        timeView.visibility = View.VISIBLE
+        controls?.visibility = View.VISIBLE
+        timeView?.visibility = View.VISIBLE
         handler.removeCallbacks(hideControls)
         handler.postDelayed(hideControls, 5000)
     }
 
     private val ticker = object : Runnable {
         override fun run() {
-            val now = currentMs()
-            timeView.text = formatTime(now)
-            if (running) {
-                val cue = cues.firstOrNull { now >= it.startMs && now <= it.endMs }
-                subtitleView.text = cue?.text ?: ""
-                barView.visibility = if (cue == null && controls.visibility != View.VISIBLE)
-                    View.INVISIBLE else View.VISIBLE
-            } else {
-                barView.visibility = View.VISIBLE
+            try {
+                val now = currentMs()
+                timeView?.text = formatTime(now)
+                if (running) {
+                    val cue = cues.firstOrNull { now >= it.startMs && now <= it.endMs }
+                    subtitleView?.text = cue?.text ?: ""
+                }
+            } catch (e: Throwable) {
+                // ignore a single tick failure
             }
             handler.postDelayed(this, 200)
         }
@@ -126,141 +129,149 @@ class CaptureService : Service() {
     }
 
     private fun makeButton(label: String, action: () -> Unit): Button {
-        return Button(this).apply {
-            text = label
-            textSize = 12f
-            setOnClickListener {
+        val b = Button(this)
+        b.text = label
+        b.textSize = 12f
+        b.setOnClickListener {
+            try {
                 action()
-                showControls()
+            } catch (e: Throwable) {
+                Toast.makeText(this, "ERROR: " + e.toString(), Toast.LENGTH_LONG).show()
             }
+            showControls()
         }
+        return b
     }
 
     private fun setupBar() {
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        windowManager = wm
 
-        barView = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0x88000000.toInt())
-            setPadding(16, 6, 16, 6)
-            setOnClickListener { showControls() }
-        }
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.VERTICAL
+        bar.setBackgroundColor(0x88000000.toInt())
+        bar.setPadding(16, 6, 16, 6)
+        bar.setOnClickListener { showControls() }
+        barView = bar
 
-        subtitleView = TextView(this).apply {
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setShadowLayer(4f, 0f, 0f, Color.BLACK)
-            setOnClickListener { showControls() }
-        }
+        val sub = TextView(this)
+        sub.textSize = 22f
+        sub.setTextColor(Color.WHITE)
+        sub.gravity = Gravity.CENTER
+        sub.setOnClickListener { showControls() }
+        subtitleView = sub
 
-        timeView = TextView(this).apply {
-            textSize = 12f
-            setTextColor(0xFFAAAAAA.toInt())
-            gravity = Gravity.CENTER
-            text = "00:00:00"
-            visibility = View.GONE
-        }
+        val tv = TextView(this)
+        tv.textSize = 12f
+        tv.setTextColor(0xFFAAAAAA.toInt())
+        tv.gravity = Gravity.CENTER
+        tv.text = "00:00:00"
+        tv.visibility = View.GONE
+        timeView = tv
 
-        controls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-        }
+        val ctl = LinearLayout(this)
+        ctl.orientation = LinearLayout.HORIZONTAL
+        ctl.gravity = Gravity.CENTER
+        ctl.visibility = View.GONE
+        controls = ctl
 
-        startBtn = makeButton("Start") {
+        val sBtn = makeButton("Start") {
             if (running) {
                 offsetMs = currentMs()
                 running = false
-                startBtn.text = "Start"
+                startBtn?.text = "Start"
             } else {
                 startedAt = SystemClock.elapsedRealtime()
                 running = true
-                startBtn.text = "Pause"
+                startBtn?.text = "Pause"
             }
         }
+        startBtn = sBtn
 
-        controls.addView(makeButton("-10") { shift(-10000) })
-        controls.addView(startBtn)
-        controls.addView(makeButton("+10") { shift(10000) })
-        controls.addView(makeButton("Reset") {
+        ctl.addView(makeButton("-10") { shift(-10000) })
+        ctl.addView(sBtn)
+        ctl.addView(makeButton("+10") { shift(10000) })
+        ctl.addView(makeButton("Reset") {
             running = false
             offsetMs = 0
-            startBtn.text = "Start"
-            subtitleView.text = ""
+            startBtn?.text = "Start"
+            subtitleView?.text = ""
         })
-        controls.addView(makeButton("Min") { minimize() })
-        controls.addView(makeButton("Close") { stopSelf() })
+        ctl.addView(makeButton("Min") { minimize() })
+        ctl.addView(makeButton("Close") { stopSelf() })
 
-        barView.addView(subtitleView)
-        barView.addView(timeView)
-        barView.addView(controls)
+        bar.addView(sub)
+        bar.addView(tv)
+        bar.addView(ctl)
 
-        barParams = WindowManager.LayoutParams(
+        val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         )
-        barParams.gravity = Gravity.BOTTOM
-        barParams.y = 40
-        windowManager.addView(barView, barParams)
+        params.gravity = Gravity.BOTTOM
+        params.y = 40
+        wm.addView(bar, params)
     }
 
     private fun setupDot() {
-        dotView = TextView(this).apply {
-            text = "த"
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            val bg = GradientDrawable()
-            bg.shape = GradientDrawable.OVAL
-            bg.setColor(0xAA000000.toInt())
-            background = bg
-            setOnClickListener { restore() }
-            visibility = View.GONE
-        }
-        dotParams = WindowManager.LayoutParams(
+        val wm = windowManager ?: return
+        val dot = TextView(this)
+        dot.text = "T"
+        dot.textSize = 16f
+        dot.setTextColor(Color.WHITE)
+        dot.gravity = Gravity.CENTER
+        val bg = GradientDrawable()
+        bg.shape = GradientDrawable.OVAL
+        bg.setColor(0xAA000000.toInt())
+        dot.background = bg
+        dot.setOnClickListener { restore() }
+        dot.visibility = View.GONE
+        dotView = dot
+
+        val params = WindowManager.LayoutParams(
             110,
             110,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         )
-        dotParams.gravity = Gravity.TOP or Gravity.END
-        dotParams.x = 20
-        dotParams.y = 200
-        windowManager.addView(dotView, dotParams)
+        params.gravity = Gravity.TOP or Gravity.END
+        params.x = 20
+        params.y = 200
+        wm.addView(dot, params)
     }
 
     private fun minimize() {
-        barView.visibility = View.GONE
-        dotView.visibility = View.VISIBLE
+        barView?.visibility = View.GONE
+        dotView?.visibility = View.VISIBLE
     }
 
     private fun restore() {
-        dotView.visibility = View.GONE
-        barView.visibility = View.VISIBLE
+        dotView?.visibility = View.GONE
+        barView?.visibility = View.VISIBLE
         showControls()
     }
 
     private fun parseTime(s: String): Long {
         val parts = s.trim().replace(',', '.').split(":")
-        val h = parts[0].toLong()
-        val m = parts[1].toLong()
-        val secParts = parts[2].split(".")
-        val sec = secParts[0].toLong()
-        val ms = if (secParts.size > 1) secParts[1].padEnd(3, '0').take(3).toLong() else 0L
+        val h = parts[0].trim().toLong()
+        val m = parts[1].trim().toLong()
+        val secParts = parts[2].trim().split(".")
+        val sec = secParts[0].trim().toLong()
+        val ms = if (secParts.size > 1) secParts[1].trim().padEnd(3, '0').take(3).toLong() else 0L
         return ((h * 60 + m) * 60 + sec) * 1000 + ms
     }
 
     private fun loadSrt(uri: Uri): List<Cue> {
         val result = mutableListOf<Cue>()
         try {
-            val raw = contentResolver.openInputStream(uri)
-                ?.bufferedReader(Charsets.UTF_8)?.readText()
-            if (raw == null) return result
+            val stream = contentResolver.openInputStream(uri)
+            if (stream == null) return result
+            val raw = stream.bufferedReader(Charsets.UTF_8).readText()
+            stream.close()
             val text = raw.replace("\uFEFF", "").replace("\r\n", "\n")
             val blocks = text.split("\n\n")
             for (block in blocks) {
@@ -275,11 +286,11 @@ class CaptureService : Service() {
                 if (body.isEmpty()) continue
                 try {
                     result.add(Cue(parseTime(times[0]), parseTime(times[1]), body))
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     // skip a malformed block
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             // unreadable file: return what we have
         }
         return result
@@ -287,9 +298,11 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        if (created) {
-            windowManager.removeView(barView)
-            windowManager.removeView(dotView)
+        try {
+            barView?.let { windowManager?.removeView(it) }
+            dotView?.let { windowManager?.removeView(it) }
+        } catch (e: Throwable) {
+            // views already gone
         }
         super.onDestroy()
     }
