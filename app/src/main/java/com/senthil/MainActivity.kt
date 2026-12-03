@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 class MainActivity : Activity() {
@@ -27,7 +28,7 @@ class MainActivity : Activity() {
         }
         status = TextView(this).apply {
             text = "No file chosen"
-            textSize = 16f
+            textSize = 14f
             setPadding(0, 24, 0, 24)
         }
         val overlayBtn = Button(this).apply {
@@ -55,18 +56,25 @@ class MainActivity : Activity() {
         layout.addView(status)
         layout.addView(overlayBtn)
         layout.addView(fileBtn)
-        setContentView(layout)
+
+        val scroll = ScrollView(this)
+        scroll.addView(layout)
+        setContentView(scroll)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == PICK_FILE && resultCode == RESULT_OK && data?.data != null) {
             val uri = data.data!!
-            status.text = "File loaded. Overlay starting..."
-            val svc = Intent(this, CaptureService::class.java).apply {
-                putExtra("uri", uri.toString())
+            try {
+                status.text = "Starting overlay..."
+                val svc = Intent(this, CaptureService::class.java)
+                svc.putExtra("uri", uri.toString())
+                startForegroundService(svc)
+                status.text = "Service start requested"
+            } catch (e: Throwable) {
+                status.text = "ERROR: " + e.toString()
             }
-            startForegroundService(svc)
         }
     }
 }
