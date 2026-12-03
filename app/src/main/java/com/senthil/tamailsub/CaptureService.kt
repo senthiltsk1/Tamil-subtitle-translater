@@ -193,6 +193,10 @@ class CaptureService : Service() {
     private fun loadSrt(uri: Uri): List<Cue> {
         val result = mutableListOf<Cue>()
         try {
+    // ...
+} catch (e: Exception) {
+    e.printStackTrace()
+        } {
             val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.readText()
                 ?: return result
             val text = raw.replace("\uFEFF", "").replace("\r\n", "\n")
