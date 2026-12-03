@@ -193,14 +193,35 @@ class CaptureService : Service() {
     private fun loadSrt(uri: Uri): List<Cue> {
         val result = mutableListOf<Cue>()
         try {
-    // ...
-} catch (e: Exception) {
-    e.printStackTrace()
-        } {
             val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.readText()
                 ?: return result
             val text = raw.replace("\uFEFF", "").replace("\r\n", "\n")
             val blocks = text.split("\n\n")
             for (block in blocks) {
                 val lines = block.trim().split("\n")
-                val timeLine
+                val timeLineIndex = lines.indexOfFirst { it.contains("-->") }
+                if (timeLineIndex < 0) continue
+                val times = lines[timeLineIndex].split("-->")
+                if (times.size < 2) continue
+                val body = lines.drop(timeLineIndex + 1).joinToString("\n")
+                    .replace(Regex("<[^>]*>"), "")
+                    .trim()
+                if (body.isEmpty()) continue
+                try {
+                    result.add(Cue(parseTime(times[0]), parseTime(times[1]), body))
+                } catch (e: Exception) {
+                    // skip a malformed block
+                }
+            }
+        } catch (e: Exception) {
+            // unreadable file: return what we have
+        }
+        return result
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        if (::root.isInitialized) windowManager.removeView(root)
+        super.onDestroy()
+    }
+}
